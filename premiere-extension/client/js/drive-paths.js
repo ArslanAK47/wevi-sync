@@ -124,12 +124,23 @@
 
     /**
      * Choose which downloaded file an old absolute path should relink to.
-     * Prefers a unique basename match; when several downloaded files share the
-     * basename, disambiguates by the longest matching trailing path segments.
+     * 1. When the pusher's project folder is known (`originalProjectRoot`), the
+     *    exact Drive path the uploader gave this file is computed with the same
+     *    rule as the upload and used if that file was downloaded. This is the only
+     *    reliable answer when the same file name exists in several folders, e.g.
+     *    E:\Pr projects\Sound Effects\x.mp3 -> "Sound Effects/x.mp3" and
+     *    E:\Sound Effects\x.mp3 -> "external_e/Sound Effects/x.mp3".
+     * 2. Otherwise a unique basename match; when several downloaded files share
+     *    the basename, the longest matching trailing path segments win.
      * Returns the chosen relative path, or null if absent/ambiguous.
      */
-    function chooseRelinkTarget(originalPath, index) {
+    function chooseRelinkTarget(originalPath, index, originalProjectRoot) {
         if (!originalPath || !index) return null;
+        if (originalProjectRoot) {
+            var expected = sanitizeRelativePath(computeDriveRelativePath(
+                { path: originalPath, type: 'file' }, originalProjectRoot, originalProjectRoot)).toLowerCase();
+            if (expected && index.byRel[expected]) return index.byRel[expected];
+        }
         var base = basename(originalPath).toLowerCase();
         var candidates = index.byBase[base];
         if (!candidates || candidates.length === 0) return null;
@@ -171,6 +182,117 @@
                 resolved: resolved
             };
         });
+    }
+
+    /**
+     * Stamp each footage entry of an AE relink manifest with uploaded:true/false
+     * from the push selection, so a pull can tell "the pusher unticked it" apart
+     * from a failed download. Returns a new manifest object.
+     * @param {Object} manifest
+     * @param {string[]} uncheckedPaths  local paths the pusher left unticked
+     */
+    function markAeManifestUploads(manifest, uncheckedPaths) {
+        var skip = {};
+        (uncheckedPaths || []).forEach(function (p) { skip[toForwardSlash(p).toLowerCase()] = true; });
+        var out = {};
+        for (var k in manifest) if (Object.prototype.hasOwnProperty.call(manifest, k)) out[k] = manifest[k];
+        out.footage = (manifest.footage || []).map(function (f) {
+            var c = {};
+            for (var j in f) if (Object.prototype.hasOwnProperty.call(f, j)) c[j] = f[j];
+            c.uploaded = !skip[toForwardSlash(f.originalPath).toLowerCase()];
+            return c;
+        });
+        return out;
+    }
+
+    /**
+     * Footage an .aep needs that is still not on disk after a pull.
+     * `mappings` is resolveRelinkMappings(manifest, ...) (same order as
+     * manifest.footage); `exists(path)` checks the local disk.
+     * skippedByPusher = the pusher unticked it, so it never reached Drive.
+     * @returns {{name:string, originalPath:string, skippedByPusher:boolean}[]}
+     */
+    function missingAeFootage(manifest, mappings, exists) {
+        var out = [];
+        (manifest && manifest.footage || []).forEach(function (f, i) {
+            var m = mappings && mappings[i];
+            var ok = false;
+            try { ok = !!(m && exists(m.newPath)); } catch (e) { ok = false; }
+            if (!ok) {
+                out.push({
+                    name: f.basename || basename(f.originalPath),
+                    originalPath: f.originalPath,
+                    skippedByPusher: f.uploaded === false
+                });
+            }
+        });
+        return out;
+    }
+
+    /**
+     * Paths inside a .prproj are XML text: "&" is stored as "&amp;" (and
+     * sometimes "'" as "&apos;"). Decode before matching against real files,
+     * re-encode the replacement the same way before writing it back.
+     */
+    function decodeXmlText(s) {
+        return String(s || '')
+            .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+            .replace(/&#(\d+);/g, function (m, d) { return String.fromCharCode(parseInt(d, 10)); })
+            .replace(/&#x([0-9a-f]+);/gi, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
+            .replace(/&amp;/g, '&');
+    }
+    function encodeXmlText(s, likeRaw) {
+        var out = String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        if (likeRaw && likeRaw.indexOf('&apos;') !== -1) out = out.replace(/'/g, '&apos;');
+        if (likeRaw && likeRaw.indexOf('&quot;') !== -1) out = out.replace(/"/g, '&quot;');
+        return out;
+    }
+
+    /**
+     * The pusher's project folder, from the pulled manifest.json
+     * ({ path: "E:\\Pr projects\\Edit.prproj", ... }). Null if unknown.
+     */
+    function originalProjectRootFromManifest(manifest) {
+        if (!manifest || !manifest.path || !/^[a-zA-Z]:[\\/]/.test(manifest.path)) return null;
+        return win ? win.dirname(manifest.path) : manifest.path.replace(/[\\/][^\\/]*$/, '');
+    }
+
+    /**
+     * Rewrite every media path in a .prproj XML string to its downloaded copy.
+     * Returns { xml, patched, unmatched: [decoded original paths of media that
+     * was NOT downloaded] }. Adobe cache/peak files are not reported.
+     */
+    function patchPrprojXml(xml, targetFolder, index, originalProjectRoot) {
+        var joinWin = function (a, b) {
+            if (win) return win.join(a, b);
+            return (a.replace(/[\\/]+$/, '') + '\\' + b.replace(/[\\/]+/g, '\\'));
+        };
+        var targetNorm = toForwardSlash(targetFolder).toLowerCase();
+        var patched = 0, unmatched = {};
+        var pathPattern = /([A-Z]:\\(?:[^<>"*?|\r\n]+\\)*([^<>"*?|\\\r\n]+\.[a-zA-Z0-9]{2,6}))/gi;
+        var out = String(xml).replace(pathPattern, function (fullMatch, rawPath) {
+            var decoded = decodeXmlText(rawPath);
+            var chosenRel = chooseRelinkTarget(decoded, index, originalProjectRoot);
+            if (chosenRel) {
+                var newPath = joinWin(targetFolder, sanitizeRelativePath(chosenRel).replace(/\//g, '\\'));
+                if (newPath.toLowerCase() !== decoded.toLowerCase()) {
+                    patched++;
+                    return encodeXmlText(newPath, rawPath);
+                }
+                return fullMatch;
+            }
+            if (!/\.(pek|cfa|ims|mcdb|prmdc|pkf)$/i.test(decoded) &&
+                toForwardSlash(decoded).toLowerCase().indexOf(targetNorm + '/') !== 0) {
+                unmatched[decoded.toLowerCase()] = decoded;
+            }
+            return fullMatch;
+        });
+        return {
+            xml: out,
+            patched: patched,
+            unmatched: Object.keys(unmatched).map(function (k) { return unmatched[k]; })
+        };
     }
 
     /**
@@ -233,7 +355,13 @@
         addAeFootage: addAeFootage,
         buildRelinkIndex: buildRelinkIndex,
         chooseRelinkTarget: chooseRelinkTarget,
-        resolveRelinkMappings: resolveRelinkMappings
+        resolveRelinkMappings: resolveRelinkMappings,
+        missingAeFootage: missingAeFootage,
+        markAeManifestUploads: markAeManifestUploads,
+        decodeXmlText: decodeXmlText,
+        encodeXmlText: encodeXmlText,
+        originalProjectRootFromManifest: originalProjectRootFromManifest,
+        patchPrprojXml: patchPrprojXml
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = DrivePaths;

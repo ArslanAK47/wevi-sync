@@ -1,6 +1,6 @@
 {
-    "version": "1.9.2",
-    "releaseDate": "2026-10-29",
-    "changelog": "Fix project not detected when Premiere has no JSON (Usman)",
+    "version": "1.9.3",
+    "releaseDate": "2026-11-26",
+    "changelog": "Pull relinks After Effects + duplicate/& file names; warns when needed files are unticked",
     "downloadUrl": "https://raw.githubusercontent.com/ArslanAK47/wevi-sync/main/dist/premiere-extension"
 }

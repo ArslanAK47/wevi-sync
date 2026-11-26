@@ -1,6 +1,6 @@
 {
-    "version": "1.9.2",
-    "generatedAt": "2026-10-29T08:07:15.709Z",
+    "version": "1.9.3",
+    "generatedAt": "2026-11-26T14:10:31.171Z",
     "files": [
         {
             "path": "CSXS/manifest.xml",
@@ -34,8 +34,8 @@
         },
         {
             "path": "client/js/drive-paths.js",
-            "size": 11128,
-            "sha256": "5528891ca1f98ace9835e5666e6720987776ed08528c0d0e754620cc0748eec3"
+            "size": 17364,
+            "sha256": "abc5c50c9b8cc41694a88b170625eee45c778ac2a4fd7113f26adcdb12e9a9b7"
         },
         {
             "path": "client/js/google-config.js",
@@ -59,8 +59,8 @@
         },
         {
             "path": "client/js/main.js",
-            "size": 120597,
-            "sha256": "b9f90808bbeeb85784fbac049b600e7b19b0ba3f3a663cc2578229b1da5cbfd7"
+            "size": 124784,
+            "sha256": "2947f10f94d63876b5e06f016862e9b1ef577fa2eeb24f635756954c8b2a886e"
         },
         {
             "path": "client/js/project-id.js",

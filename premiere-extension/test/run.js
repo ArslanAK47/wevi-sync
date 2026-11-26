@@ -89,6 +89,96 @@ test('resolveRelinkMappings: exact relative hit', () => {
     assert.strictEqual(maps[0].resolved, true);
 });
 
+/* ---- relink regressions from a real pull (Officialdotconklin, 2026-11-26) ---- */
+section('prproj-relink');
+
+const SFX = 'ES_Classic, Hollow, Low, Long - Epidemic Sound.mp3';
+const AMP = 'ES_Computers, Keyboard & Mouse, Mouse - Epidemic Sound.mp3';
+const pulledRel = [
+    'Sound Effects/' + SFX,                    // from E:\Pr projects\Sound Effects (project-internal)
+    'external_e/Sound Effects/' + SFX,         // from E:\Sound Effects (external)
+    'external_e/Sound Effects/' + AMP,
+    "external_f/Downloads/ES_VEX (Instrumental Version) - Lu'.mp3",
+    'manifest.json'
+];
+
+test('chooseRelinkTarget: same name in two folders -> exact uploader path with pusher root', () => {
+    const idx = DrivePaths.buildRelinkIndex(pulledRel);
+    // Without the root it is an unbreakable tie (old behaviour).
+    assert.strictEqual(DrivePaths.chooseRelinkTarget('E:\\Sound Effects\\' + SFX, idx), null);
+    assert.strictEqual(DrivePaths.chooseRelinkTarget('E:\\Sound Effects\\' + SFX, idx, 'E:\\Pr projects'),
+        'external_e/Sound Effects/' + SFX);
+    assert.strictEqual(DrivePaths.chooseRelinkTarget('E:\\Pr projects\\Sound Effects\\' + SFX, idx, 'E:\\Pr projects'),
+        'Sound Effects/' + SFX);
+});
+
+test('originalProjectRootFromManifest', () => {
+    assert.strictEqual(DrivePaths.originalProjectRootFromManifest({ path: 'E:\\Pr projects\\Edit.prproj' }), 'E:\\Pr projects');
+    assert.strictEqual(DrivePaths.originalProjectRootFromManifest({}), null);
+    assert.strictEqual(DrivePaths.originalProjectRootFromManifest(null), null);
+});
+
+test('xml text decode/encode round trip', () => {
+    assert.strictEqual(DrivePaths.decodeXmlText('A &amp; B &apos;C&apos; &amp;amp;'), "A & B 'C' &amp;");
+    assert.strictEqual(DrivePaths.encodeXmlText("D:\\x\\A & B'.mp3", 'plain'), "D:\\x\\A &amp; B'.mp3");
+    assert.strictEqual(DrivePaths.encodeXmlText("A & B'.mp3", 'x&apos;y'), 'A &amp; B&apos;.mp3');
+});
+
+test('patchPrprojXml: duplicates, "&amp;", apostrophes, missing media, caches', () => {
+    const idx = DrivePaths.buildRelinkIndex(pulledRel);
+    const xml =
+        '<ActualMediaFilePath>E:\\Pr projects\\Sound Effects\\' + SFX + '</ActualMediaFilePath>' +
+        '<ActualMediaFilePath>E:\\Sound Effects\\' + SFX + '</ActualMediaFilePath>' +
+        '<ActualMediaFilePath>E:\\Sound Effects\\' + AMP.replace('&', '&amp;') + '</ActualMediaFilePath>' +
+        "<ActualMediaFilePath>F:\\Downloads\\ES_VEX (Instrumental Version) - Lu'.mp3</ActualMediaFilePath>" +
+        '<ActualMediaFilePath>F:\\Downloads\\IMG_1583.MOV</ActualMediaFilePath>' +
+        '<FilePath>F:\\adobe disk cache\\Peak Files\\IMG_1583.MOV 48000.pek</FilePath>';
+    const r = DrivePaths.patchPrprojXml(xml, 'D:\\Pull\\Edit', idx, 'E:\\Pr projects');
+    assert.strictEqual(r.patched, 4);
+    assert.ok(r.xml.indexOf('D:\\Pull\\Edit\\Sound Effects\\' + SFX) !== -1);
+    assert.ok(r.xml.indexOf('D:\\Pull\\Edit\\external_e\\Sound Effects\\' + SFX) !== -1);
+    assert.ok(r.xml.indexOf('D:\\Pull\\Edit\\external_e\\Sound Effects\\ES_Computers, Keyboard &amp; Mouse') !== -1,
+        '"&" must stay XML-escaped');
+    assert.ok(r.xml.indexOf("D:\\Pull\\Edit\\external_f\\Downloads\\ES_VEX (Instrumental Version) - Lu'.mp3") !== -1);
+    assert.deepStrictEqual(r.unmatched, ['F:\\Downloads\\IMG_1583.MOV']);
+});
+
+test('patchPrprojXml: legacy pull without manifest still uses basename fallback', () => {
+    const idx = DrivePaths.buildRelinkIndex(['media/clip.mp4']);
+    const r = DrivePaths.patchPrprojXml('<p>D:\\old\\clip.mp4</p>', 'C:\\sync\\E', idx, null);
+    assert.strictEqual(r.patched, 1);
+    assert.strictEqual(r.xml, '<p>C:\\sync\\E\\media\\clip.mp4</p>');
+});
+
+test('patchPrprojXml: already-patched paths are left alone and not reported', () => {
+    const idx = DrivePaths.buildRelinkIndex(['media/clip.mp4']);
+    const xml = '<p>C:\\sync\\E\\media\\clip.mp4</p>';
+    const r = DrivePaths.patchPrprojXml(xml, 'C:\\sync\\E', idx, 'E:\\proj');
+    assert.strictEqual(r.patched, 0);
+    assert.strictEqual(r.xml, xml);
+    assert.deepStrictEqual(r.unmatched, []);
+});
+
+test('markAeManifestUploads + missingAeFootage: unticked camera file is named on pull', () => {
+    const manifest = DrivePaths.buildAeRelinkManifest({ path: 'F:\\Work\\Sample.aep' }, [
+        { path: 'F:\\Downloads\\frame.png' }, { path: 'F:\\Downloads\\IMG_1583.MOV' }], 'E:\\Pr projects', 'E:\\Pr projects');
+    const marked = DrivePaths.markAeManifestUploads(manifest, ['f:\\downloads\\img_1583.mov']);
+    assert.strictEqual(marked.footage[0].uploaded, true);
+    assert.strictEqual(marked.footage[1].uploaded, false);
+    assert.strictEqual(manifest.footage[1].uploaded, undefined, 'input not mutated');
+    const maps = DrivePaths.resolveRelinkMappings(marked, 'D:\\Pull\\E', ['external_f/Downloads/frame.png']);
+    const have = { 'D:\\Pull\\E\\external_f\\Downloads\\frame.png': true };
+    const missing = DrivePaths.missingAeFootage(marked, maps, p => !!have[p]);
+    assert.deepStrictEqual(missing, [{ name: 'IMG_1583.MOV', originalPath: 'F:\\Downloads\\IMG_1583.MOV', skippedByPusher: true }]);
+});
+
+test('missingAeFootage: file copied in by hand anywhere in the folder counts as found', () => {
+    const manifest = DrivePaths.buildAeRelinkManifest({ path: 'F:\\Work\\S.aep' }, [{ path: 'F:\\Downloads\\IMG_1583.MOV' }], 'E:\\p', 'E:\\p');
+    const maps = DrivePaths.resolveRelinkMappings(manifest, 'D:\\Pull\\E', ['IMG_1583.MOV']);
+    assert.strictEqual(maps[0].newPath, 'D:\\Pull\\E\\IMG_1583.MOV');
+    assert.deepStrictEqual(DrivePaths.missingAeFootage(manifest, maps, p => p === 'D:\\Pull\\E\\IMG_1583.MOV'), []);
+});
+
 /* ---------------- project-id ---------------- */
 section('project-id');
 

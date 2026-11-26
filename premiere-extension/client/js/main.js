@@ -1659,6 +1659,47 @@ async function handlePushSelectedFiles() {
         return;
     }
 
+    // Every file in this list is used by the timeline or by an After Effects
+    // comp. Unticking one (e.g. a big camera file) means teammates get it
+    // offline in Premiere / missing in After Effects, so say so before pushing.
+    const unchecked = pendingFilesToPush.filter(f => !f.selected && f.type !== 'project' && f.path);
+    if (unchecked.length > 0) {
+        const aeNeeded = new Set();
+        pendingFilesToPush.forEach(f => { if (f.isAeFootage) aeNeeded.add(String(f.path).toLowerCase()); });
+        // Footage Premiere also uses has no isAeFootage flag; read the manifests.
+        try {
+            const fsm = require('fs');
+            pendingFilesToPush.filter(f => /\.aerelink\.json$/i.test(f.path || '')).forEach(mf => {
+                try {
+                    (JSON.parse(fsm.readFileSync(mf.path, 'utf8')).footage || [])
+                        .forEach(ft => aeNeeded.add(String(ft.originalPath).toLowerCase()));
+                } catch (e) { }
+            });
+        } catch (e) { }
+        const lines = unchecked.slice(0, 10).map(f =>
+            `• ${f.name} (${formatBytes(f.size || 0)})${aeNeeded.has(String(f.path).toLowerCase()) ? '  ← used in After Effects' : ''}`).join('\n');
+        const more = unchecked.length > 10 ? `\n…and ${unchecked.length - 10} more` : '';
+        const ok = confirm(
+            `${unchecked.length} file(s) this project uses are unticked and will NOT be uploaded:\n\n${lines}${more}\n\n` +
+            `Teammates who pull will see them offline in Premiere / missing in After Effects.\n\n` +
+            `OK = push without them    Cancel = go back and tick them`);
+        if (!ok) return;
+
+        // Record in each AE relink manifest which footage was left out, so the
+        // pull can name it instead of failing silently.
+        try {
+            const fsm = require('fs');
+            const uncheckedPaths = unchecked.map(f => f.path);
+            selectedFiles.filter(f => /\.aerelink\.json$/i.test(f.path || '')).forEach(mf => {
+                try {
+                    const marked = DrivePaths.markAeManifestUploads(JSON.parse(fsm.readFileSync(mf.path, 'utf8')), uncheckedPaths);
+                    fsm.writeFileSync(mf.path, JSON.stringify(marked, null, 2));
+                    mf.size = fsm.statSync(mf.path).size;
+                } catch (e) { console.warn('Could not mark AE manifest uploads:', mf.path, e); }
+            });
+        } catch (e) { }
+    }
+
     closeAllModals();
 
     // Show progress UI
@@ -2418,11 +2459,30 @@ async function relinkAeProjectsAfterPull(targetFolder) {
             continue;
         }
 
-        const mappings = DrivePaths.resolveRelinkMappings(manifest, targetFolder, downloadedRel)
-            .filter(m => { try { return fs.existsSync(m.newPath); } catch (e) { return false; } });
+        const allMappings = DrivePaths.resolveRelinkMappings(manifest, targetFolder, downloadedRel);
+        const fileExists = p => { try { return fs.existsSync(p); } catch (e) { return false; } };
+        const mappings = allMappings.filter(m => fileExists(m.newPath));
+
+        // Footage the .aep needs that is NOT on this computer (usually because
+        // the pusher unticked it, e.g. a large camera file). Named explicitly so
+        // nobody has to hunt for what is missing.
+        const stillMissing = DrivePaths.missingAeFootage(manifest, allMappings, fileExists);
+        const reportMissing = () => {
+            if (stillMissing.length === 0) return;
+            const lines = stillMissing.slice(0, 12).map(m =>
+                `• ${m.name}${m.skippedByPusher ? '  (unticked by the pusher, not on Drive)' : ''}\n   was: ${m.originalPath}`).join('\n');
+            console.warn(`⚠️ ${aepName}: ${stillMissing.length} AE footage file(s) were not downloaded:`, stillMissing);
+            if (statusEl) statusEl.textContent = `⚠️ ${aepName}: ${stillMissing.length} After Effects file(s) missing — see the popup.`;
+            alert(
+                `After Effects project "${aepName}" needs ${stillMissing.length} file(s) that are not on Drive:\n\n${lines}\n\n` +
+                `Ask the person who pushed to push again with these ticked, or copy them anywhere inside:\n${targetFolder}\n` +
+                `then click "🎬 Relink AE Footage".`
+            );
+        };
 
         if (mappings.length === 0) {
             console.warn('No resolvable AE footage for', aepLocal);
+            reportMissing();
             continue;
         }
 
@@ -2446,6 +2506,10 @@ async function relinkAeProjectsAfterPull(targetFolder) {
                 console.log(`✅ AE relink: ${result.relinked} relinked, ${result.failed} failed (${aepName})`);
                 if (statusEl) statusEl.textContent = `✅ Relinked ${result.relinked} AE footage item(s) in ${aepName}.`;
                 notify(`✅ Relinked ${result.relinked} footage file(s) in ${aepName}.`, 'info');
+                reportMissing();
+            } else if (result && !result.error && stillMissing.length > 0) {
+                // AE ran fine; what is left is footage that never reached Drive.
+                reportMissing();
             } else {
                 const reason = (result && result.error) ? result.error : 'After Effects did not relink (it may not be open).';
                 console.warn('AE relink not completed:', reason);
@@ -2646,27 +2710,27 @@ async function handleSingleFilePull(fileId, fileName, targetFolder, linkNodeId) 
                 const relinkIndex = DrivePaths.buildRelinkIndex(downloadedRel);
                 console.log(`📁 ${downloadedRel.length} file(s) available in target folder for relink`);
 
-                // Find and replace file paths in the XML.
-                // Premiere stores paths like: <ActualMediaFilePath>C:\original\path\file.ext</ActualMediaFilePath>
-                let patchCount = 0;
-                const pathPattern = /([A-Z]:\\(?:[^<>"*?|\r\n]+\\)*([^<>"*?|\\\r\n]+\.[a-zA-Z0-9]{2,6}))/gi;
-
-                xmlString = xmlString.replace(pathPattern, (fullMatch, fullPath, basename) => {
-                    // Choose the downloaded file whose relative path best matches the
-                    // original path; returns null when missing or ambiguous.
-                    const chosenRel = DrivePaths.chooseRelinkTarget(fullPath, relinkIndex);
-                    if (chosenRel) {
-                        const newPath = path.join(targetFolder, chosenRel.replace(/\//g, '\\'));
-                        if (newPath.toLowerCase() !== fullPath.toLowerCase()) {
-                            patchCount++;
-                            console.log(`  🔗 ${basename}: ${fullPath} → ${newPath}`);
-                            return newPath;
-                        }
+                // The pusher's project folder (from the pulled manifest.json) lets
+                // each old path be mapped to the exact Drive path the uploader gave
+                // it, so same-named files in different folders (and names with "&",
+                // stored as "&amp;" in the XML) relink correctly.
+                let originalRoot = null;
+                try {
+                    const mPath = path.join(targetFolder, 'manifest.json');
+                    if (fs.existsSync(mPath)) {
+                        originalRoot = DrivePaths.originalProjectRootFromManifest(JSON.parse(fs.readFileSync(mPath, 'utf8')));
                     }
-                    return fullMatch; // No change
-                });
+                } catch (mErr) { console.warn('Could not read manifest.json for relink:', mErr.message); }
 
-                console.log(`✅ Patched ${patchCount} media path(s) in .prproj`);
+                const patchResult = DrivePaths.patchPrprojXml(xmlString, targetFolder, relinkIndex, originalRoot);
+                xmlString = patchResult.xml;
+                const patchCount = patchResult.patched;
+
+                console.log(`✅ Patched ${patchCount} media path(s) in .prproj` + (originalRoot ? ` (pusher root: ${originalRoot})` : ''));
+                if (patchResult.unmatched.length > 0) {
+                    console.warn(`⚠️ ${patchResult.unmatched.length} media path(s) in .prproj have no downloaded file (not uploaded by the pusher):`, patchResult.unmatched);
+                    window.lastPrprojUnmatched = patchResult.unmatched;
+                }
 
                 // Recompress and save
                 if (patchCount > 0) {
