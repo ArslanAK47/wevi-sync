@@ -546,8 +546,18 @@ const GoogleDrive = {
                 return { folderId: decision.id, canonicalName: opts.cleanName, adopted: false };
             }
         }
-        const folderId = await this.getOrCreateFolder(decision.name, parentId);
+        const folderId = await this.createFolderAsAdmin(decision.name, parentId);
         return { folderId: folderId, canonicalName: decision.name, adopted: false };
+    },
+
+    /**
+     * Find-or-create a folder OWNED BY THE ADMIN (through the WeviSync server), so pushed
+     * project folders never depend on an editor's account.
+     */
+    async createFolderAsAdmin(folderName, parentId) {
+        const token = await this.getValidToken();
+        if (!token) throw new Error('Not authenticated');
+        return await WeviServer.createFolder(folderName, parentId, token);
     },
 
     /**
@@ -636,15 +646,23 @@ const GoogleDrive = {
 
     async writeLock(projectFolderId, lockObj) {
         // uploadFileWithProgress handles create-or-update by name within the folder.
-        return await uploadFileWithProgress(this.LOCK_FILE_NAME, JSON.stringify(lockObj, null, 2), 'application/json', projectFolderId);
+        // Locks stay EDITOR-owned (tiny files) so the editor can delete them again later.
+        return await uploadFileWithProgress(this.LOCK_FILE_NAME, JSON.stringify(lockObj, null, 2), 'application/json', projectFolderId,
+            null, null, { editorOwned: true });
     },
 
     async deleteLock(projectFolderId) {
         const f = await this.findLockFile(projectFolderId);
-        if (!f) return;
+        if (!f) return true;
         const token = await this.getValidToken();
-        await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?supportsAllDrives=true`,
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?supportsAllDrives=true`,
             { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
+        if (!res.ok && res.status !== 404) {
+            const t = await res.text().catch(() => '');
+            console.warn('⚠️ Could not delete project lock:', driveErrorMessage(res.status, res.statusText, t, 'Releasing the project lock'));
+            return false;
+        }
+        return true;
     },
 
     /**

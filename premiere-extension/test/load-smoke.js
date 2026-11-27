@@ -13,7 +13,7 @@ const jsDir = path.join(__dirname, '..', 'client', 'js');
 
 // Scripts in the exact order index.html loads them (CSInterface is stubbed below).
 const ORDER = [
-    'config.js', 'google-config.js', 'drive-errors.js', 'jsx-escape.js', 'project-id.js', 'drive-paths.js',
+    'config.js', 'google-config.js', 'drive-errors.js', 'owner-server.js', 'jsx-escape.js', 'project-id.js', 'drive-paths.js',
     'google-drive.js', 'sync.js', 'upload-helper.js', 'download-helper.js', 'upload-xhr.js',
     'update-core.js', 'telemetry.js', 'update-checker.js', 'main.js'
 ];
@@ -104,7 +104,8 @@ vm.createContext(sandbox2);
 const epilogue = `
 window.__present = {
   Config: typeof Config, GoogleDriveConfig: typeof GoogleDriveConfig,
-  DriveErrors: typeof DriveErrors, ProjectId: typeof ProjectId, DrivePaths: typeof DrivePaths,
+  DriveErrors: typeof DriveErrors, WeviServer: typeof WeviServer, ProjectId: typeof ProjectId,
+  createFolderAsAdmin: (typeof GoogleDrive!=='undefined') && typeof GoogleDrive.createFolderAsAdmin, DrivePaths: typeof DrivePaths,
   GoogleDrive: typeof GoogleDrive, SyncEngine: typeof SyncEngine, FileSystem: typeof FileSystem,
   resolveProjectFolder: (typeof GoogleDrive!=='undefined') && typeof GoogleDrive.resolveProjectFolder,
   writeLock: (typeof GoogleDrive!=='undefined') && typeof GoogleDrive.writeLock,
@@ -120,11 +121,11 @@ try {
     console.error('COMBINED LOAD ERROR: ' + (e && e.message));
 }
 const p = sandbox2.__present || {};
-const mustBeObject = ['Config', 'GoogleDriveConfig', 'DriveErrors', 'ProjectId', 'DrivePaths', 'GoogleDrive', 'SyncEngine', 'FileSystem'];
+const mustBeObject = ['Config', 'GoogleDriveConfig', 'DriveErrors', 'WeviServer', 'ProjectId', 'DrivePaths', 'GoogleDrive', 'SyncEngine', 'FileSystem'];
 for (const g of mustBeObject) {
     if (p[g] !== 'object' && p[g] !== 'function') { console.error('GLOBAL not wired: ' + g + ' (' + p[g] + ')'); ok = false; }
 }
-for (const fn of ['resolveProjectFolder', 'writeLock', 'findProjectFolder', 'relinkAe', 'saveProject']) {
+for (const fn of ['resolveProjectFolder', 'createFolderAsAdmin', 'writeLock', 'findProjectFolder', 'relinkAe', 'saveProject']) {
     if (p[fn] !== 'function') { console.error('WIRING missing: ' + fn + ' (' + p[fn] + ')'); ok = false; }
 }
 

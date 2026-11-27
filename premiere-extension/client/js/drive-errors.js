@@ -68,6 +68,9 @@
         if (reason && reason !== apiMsg) parts.push('(' + reason + ')');
 
         var hint = hintFor(status);
+        if (reason === 'storageQuotaExceeded') {
+            hint = 'The Google Drive that owns this file is full — free up space (and empty the Trash) or upgrade storage.';
+        }
         var msg = parts.filter(Boolean).join(': ');
         if (hint) msg += ' — ' + hint;
         return msg || 'Unknown Drive error';

@@ -365,6 +365,52 @@ test('network error (status 0) is described', () => {
     const msg = DriveErrors.describeDriveError(0, '', '', 'uploading');
     assert.ok(/network/i.test(msg));
 });
+test('storageQuotaExceeded says the owning Drive is full', () => {
+    const body = JSON.stringify({ error: { message: 'The user\'s Drive storage quota has been exceeded.', errors: [{ reason: 'storageQuotaExceeded' }] } });
+    const msg = DriveErrors.describeDriveError(403, 'Forbidden', body, 'Uploading "a.mov"');
+    assert.ok(/storageQuotaExceeded/.test(msg));
+    assert.ok(/Drive that owns this file is full/.test(msg), msg);
+});
+
+/* ---------------- owner server (admin-owned uploads) ---------------- */
+section('owner-server');
+const WeviServer = require('../client/js/owner-server.js');
+const ADMINS = ['Admin@Example.com'];
+test('new file -> created by the admin', () => {
+    assert.strictEqual(WeviServer.decideFileAction(null, { adminEmails: ADMINS }), 'create-admin');
+});
+test('new lock file -> editor-owned', () => {
+    assert.strictEqual(WeviServer.decideFileAction(null, { editorOwned: true, adminEmails: ADMINS }), 'create-self');
+});
+test('existing admin-owned file -> overwrite (case-insensitive email)', () => {
+    const f = { id: 'x', ownedByMe: false, owners: [{ emailAddress: 'admin@example.com' }] };
+    assert.strictEqual(WeviServer.decideFileAction(f, { adminEmails: ADMINS }), 'overwrite');
+});
+test('admin pushing their own admin-owned file -> overwrite, not replace', () => {
+    const f = { id: 'x', ownedByMe: true, owners: [{ emailAddress: 'admin@example.com' }] };
+    assert.strictEqual(WeviServer.decideFileAction(f, { adminEmails: ADMINS }), 'overwrite');
+});
+test("editor's own legacy upload -> replace with admin-owned copy", () => {
+    const f = { id: 'x', ownedByMe: true, owners: [{ emailAddress: 'editor@gmail.com' }] };
+    assert.strictEqual(WeviServer.decideFileAction(f, { adminEmails: ADMINS }), 'replace-legacy');
+});
+test("another editor's file -> overwrite (cannot trash it)", () => {
+    const f = { id: 'x', ownedByMe: false, owners: [{ emailAddress: 'other@gmail.com' }] };
+    assert.strictEqual(WeviServer.decideFileAction(f, { adminEmails: ADMINS }), 'overwrite');
+});
+test('existing lock file -> overwrite even if editor-owned', () => {
+    const f = { id: 'x', ownedByMe: true, owners: [{ emailAddress: 'editor@gmail.com' }] };
+    assert.strictEqual(WeviServer.decideFileAction(f, { editorOwned: true, adminEmails: ADMINS }), 'overwrite');
+});
+test('server error codes map to clear messages', () => {
+    assert.ok(/unreachable/i.test(WeviServer.describeServerError('unreachable')));
+    assert.ok(/reconnect/i.test(WeviServer.describeServerError('admin_reconnect_required')));
+    assert.ok(/full/i.test(WeviServer.describeServerError('admin_storage_full')));
+    assert.ok(/not connected/i.test(WeviServer.describeServerError('admin_not_connected')));
+});
+test('server API is complete', () => {
+    ['health', 'createFolder', 'createFile'].forEach(fn => assert.strictEqual(typeof WeviServer[fn], 'function', fn));
+});
 
 /* ---------------- version consistency ---------------- */
 section('versions');

@@ -1,6 +1,6 @@
 {
-    "version": "1.9.3",
-    "releaseDate": "2026-11-26",
-    "changelog": "Pull relinks After Effects + duplicate/& file names; warns when needed files are unticked",
+    "version": "1.10.0",
+    "releaseDate": "2026-11-27",
+    "changelog": "Pushed files are now owned by the admin account, so pushes use the admin Drive storage instead of yours",
     "downloadUrl": "https://raw.githubusercontent.com/ArslanAK47/wevi-sync/main/dist/premiere-extension"
 }

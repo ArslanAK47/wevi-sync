@@ -121,7 +121,7 @@ async function findExistingDriveFile(fileName, folderId, token) {
     const safeName = String(fileName).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const query = `name='${safeName}' and '${folderId}' in parents and trashed=false`;
     const searchRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,size,md5Checksum,modifiedTime)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,size,md5Checksum,modifiedTime,ownedByMe,owners(emailAddress))&supportsAllDrives=true&includeItemsFromAllDrives=true`,
         { headers: { Authorization: `Bearer ${token}` } }
     );
 
@@ -131,7 +131,12 @@ async function findExistingDriveFile(fileName, folderId, token) {
     }
 
     const searchData = await searchRes.json();
-    return searchData.files?.[0] || null;
+    const files = searchData.files || [];
+    // If a half-finished legacy replacement left two copies, keep using the admin-owned one.
+    const adminCopy = (typeof WeviServer !== 'undefined')
+        ? files.find(f => WeviServer.isAdminOwned(f, GoogleDriveConfig.adminEmails))
+        : null;
+    return adminCopy || files[0] || null;
 }
 
 async function ensureDriveFileMetadata(fileName, folderId, token, existingId) {
@@ -395,8 +400,44 @@ async function uploadFileWithProgress(fileName, fileInput, mimeType, folderId, o
         return { id: existingId, skipped: true, reason: 'Unchanged (MD5 match)' };
     }
 
-    existingId = await ensureDriveFileMetadata(fileName, folderId, token, existingId);
+    // Who creates the file decides whose Drive storage it uses: new files are created by the
+    // ADMIN through the WeviSync server (owner-server.js); only lock files stay editor-owned.
+    const editorOwned = !!(uploadContext && uploadContext.editorOwned);
+    const action = (typeof WeviServer !== 'undefined')
+        ? WeviServer.decideFileAction(existingFile, { editorOwned: editorOwned, adminEmails: GoogleDriveConfig.adminEmails })
+        : (existingId ? 'overwrite' : 'create-self');
+    let legacyIdToTrash = null;
+    if (action === 'create-admin') {
+        existingId = await WeviServer.createFile(fileName, folderId, token);
+    } else if (action === 'replace-legacy') {
+        // The editor's own older upload of this file: re-create it admin-owned, trash theirs after success.
+        legacyIdToTrash = existingId;
+        existingId = await WeviServer.createFile(fileName, folderId, token);
+        console.log(`  🔁 ${fileName}: replacing your own older copy with an admin-owned file`);
+    } else {
+        existingId = await ensureDriveFileMetadata(fileName, folderId, token, existingId);
+    }
 
+    const result = await uploadBytesWithRetry(fileName, fileInput, mimeType, existingId, token, onProgress, uploadContext, inputSize);
+    if (legacyIdToTrash) await trashDriveFile(legacyIdToTrash, token, fileName);
+    return result;
+}
+
+// Move a file the editor owns to their Drive trash (best effort; used after replacing a legacy copy).
+async function trashDriveFile(fileId, token, fileName) {
+    try {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true&fields=id`, {
+            method: 'PATCH',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trashed: true })
+        });
+        if (!res.ok) console.warn(`Could not trash your old copy of ${fileName}: HTTP ${res.status}`);
+    } catch (e) {
+        console.warn(`Could not trash your old copy of ${fileName}:`, e.message || e);
+    }
+}
+
+async function uploadBytesWithRetry(fileName, fileInput, mimeType, existingId, token, onProgress, uploadContext, inputSize) {
     const fileIsPathInput = fileInput && typeof fileInput === 'object' && !!fileInput.filePath;
     const shouldUseResumable = fileIsPathInput && inputSize >= DRIVE_RESUMABLE_THRESHOLD;
     const timeoutMs = getDynamicTimeoutMs(inputSize);

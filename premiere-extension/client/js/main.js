@@ -900,7 +900,7 @@ function renderCurrentProject() {
 
 async function refreshTeamProjects() {
     try {
-        if (!GoogleDrive.isAuthenticated()) {
+        if (!(await GoogleDrive.isAuthenticated())) {
             teamProjects = [];
             renderTeamProjects();
             return;
@@ -1039,7 +1039,7 @@ async function handlePushCurrent() {
         return;
     }
 
-    if (!GoogleDrive.isAuthenticated()) {
+    if (!(await GoogleDrive.isAuthenticated())) {
         alert('Please connect to Google Drive first.');
         return;
     }
@@ -1698,6 +1698,15 @@ async function handlePushSelectedFiles() {
                 } catch (e) { console.warn('Could not mark AE manifest uploads:', mf.path, e); }
             });
         } catch (e) { }
+    }
+
+    // Pushed files are created by the admin account through the WeviSync server (so they use
+    // the admin's Drive storage). If the server can't do that, stop before uploading anything.
+    const serverHealth = await WeviServer.health();
+    if (!serverHealth.ok) {
+        console.warn('WeviSync server check failed:', serverHealth.code, serverHealth.message);
+        alert('Push not started.\n\n' + serverHealth.message);
+        return;
     }
 
     closeAllModals();

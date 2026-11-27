@@ -290,7 +290,8 @@ async function uploadProjectWithConcurrency(projectData, showProgressModal = tru
             currentPathKey = currentPathKey ? `${currentPathKey}/${part}` : part;
             if (!folderCache[currentPathKey]) {
                 if (!folderPromiseCache[currentPathKey]) {
-                    folderPromiseCache[currentPathKey] = GoogleDrive.getOrCreateFolder(part, currentParentId);
+                    // Admin-owned subfolders (created through the WeviSync server).
+                    folderPromiseCache[currentPathKey] = GoogleDrive.createFolderAsAdmin(part, currentParentId);
                 }
                 folderCache[currentPathKey] = await folderPromiseCache[currentPathKey];
             }

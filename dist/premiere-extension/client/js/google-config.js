@@ -38,5 +38,12 @@ const GoogleDriveConfig = {
      * Admin accounts: every editor's status + debug log file (telemetry.js) is
      * shared with these emails only, and only these see the Admin view.
      */
-    adminEmails: ['legogames87@gmail.com']
+    adminEmails: ['legogames87@gmail.com'],
+
+    /**
+     * WeviSync server (Supabase Edge Function "wevisync-drive"). It creates every pushed
+     * file/folder AS THE ADMIN, so pushes use the admin's Drive storage, not the editor's.
+     * The editor's panel still uploads the bytes straight to Google.
+     */
+    serverUrl: 'https://bldlwwlqaacqskdfylru.supabase.co/functions/v1/wevisync-drive'
 };

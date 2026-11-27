@@ -1,6 +1,6 @@
 {
-    "version": "1.9.3",
-    "generatedAt": "2026-11-26T14:10:31.171Z",
+    "version": "1.10.0",
+    "generatedAt": "2026-11-27T07:47:37.873Z",
     "files": [
         {
             "path": "CSXS/manifest.xml",
@@ -14,8 +14,8 @@
         },
         {
             "path": "client/index.html",
-            "size": 22172,
-            "sha256": "1a1a2e6753c648e5acac8299a68cc919e5fdcb343245ac126eb06f395759b4ca"
+            "size": 22219,
+            "sha256": "0e2226f41d9ee1cfca6f7026fc04be07687eec7f4d240286743df426e31cd96a"
         },
         {
             "path": "client/js/config.js",
@@ -29,8 +29,8 @@
         },
         {
             "path": "client/js/drive-errors.js",
-            "size": 3357,
-            "sha256": "d45a6d3be41986263e4f690fb9bfc7fa088c17dfd3adfeace300f73499ea9615"
+            "size": 3543,
+            "sha256": "f2c536ab794a5a35d664ba1f97025bda534058d92c37a1337b7547975ad1d8fe"
         },
         {
             "path": "client/js/drive-paths.js",
@@ -39,13 +39,13 @@
         },
         {
             "path": "client/js/google-config.js",
-            "size": 1210,
-            "sha256": "3b91c9eae05f217c52f9246f42265e47b682d55926fe3eaf383f987d9341dfde"
+            "size": 1566,
+            "sha256": "5033fdda67eca0ab6ebd383225578ec82d4e3cf2da624cd64e2c04f9c1d0c62f"
         },
         {
             "path": "client/js/google-drive.js",
-            "size": 35510,
-            "sha256": "85039afe18dc4180bc3f62616b4b215b465d40eb218f35e57b7ba28ade0793eb"
+            "size": 36384,
+            "sha256": "6ab664df0069fd0166fe0b1760888dc0704f7d2d0bbd20cb2f1f09dcf77ec125"
         },
         {
             "path": "client/js/jsx-escape.js",
@@ -59,8 +59,13 @@
         },
         {
             "path": "client/js/main.js",
-            "size": 124784,
-            "sha256": "2947f10f94d63876b5e06f016862e9b1ef577fa2eeb24f635756954c8b2a886e"
+            "size": 125252,
+            "sha256": "c6543bbf9bac1ed36066e901edec7a2c36cbdba48f2fe1bbd96992ef6555ae58"
+        },
+        {
+            "path": "client/js/owner-server.js",
+            "size": 7041,
+            "sha256": "f64276a10d919896bb6dd757a6d7f207e81cdc661f4f5411953bdb61621b7037"
         },
         {
             "path": "client/js/project-id.js",
@@ -99,13 +104,13 @@
         },
         {
             "path": "client/js/upload-helper.js",
-            "size": 26070,
-            "sha256": "cef8f96878410514ae558509de7fdc19e6482d870f561d580c5bbf3a1e2f89c2"
+            "size": 26157,
+            "sha256": "2c531db8c70b87ad2f55457ed5be51e0ddd2c21ef0ecf27f0be4dbdbcc65f03d"
         },
         {
             "path": "client/js/upload-xhr.js",
-            "size": 17122,
-            "sha256": "9351ab777e0aceff71a254c357ed604512812099847944629ac6f3f1441dfd35"
+            "size": 19543,
+            "sha256": "53c0eb5ffdc226ed5170efcbac5ab6cc3f5cea74b32dacc466bec29707a49644"
         },
         {
             "path": "host/index.jsx",
