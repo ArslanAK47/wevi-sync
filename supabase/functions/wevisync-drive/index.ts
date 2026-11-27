@@ -4,7 +4,7 @@
 // admin-owned file (editors have writer access through the shared "Projects" folder).
 //
 // Routes (POST unless noted, JSON body):
-//   GET  /health                       -> { ok, admin } | error admin_not_connected / admin_reconnect_required
+//   GET  /health                       -> { ok } | error admin_not_connected / admin_reconnect_required
 //   POST /folder  {name, parentId}     -> { id, created }   (find-or-create, admin-owned)
 //   POST /file    {name, parentId}     -> { id }            (always creates a new admin-owned file)
 //   POST /admin/connect {code, redirect_uri, code_verifier} -> { ok, email }  (one-time admin sign-in)
@@ -122,7 +122,14 @@ async function editorEmail(req: Request): Promise<string> {
 }
 
 // ---------------- folder-tree guard ----------------
-const insideTeam = new Set<string>([TEAM_FOLDER_ID]);
+// Folders confirmed to be inside Projects, remembered for 5 minutes only (a folder moved
+// out of Projects stops being usable quickly).
+const INSIDE_TTL_MS = 5 * 60 * 1000;
+const insideCache = new Map<string, number>();
+const insideTeam = {
+  has: (id: string) => id === TEAM_FOLDER_ID || (insideCache.get(id) || 0) > Date.now(),
+  add: (id: string) => { insideCache.set(id, Date.now() + INSIDE_TTL_MS); if (insideCache.size > 5000) insideCache.clear(); },
+};
 
 async function assertInsideTeam(folderId: string, admin: string) {
   if (!folderId || typeof folderId !== 'string') throw new ApiError('bad_request', 'parentId is required.');
@@ -192,18 +199,22 @@ async function routeFile(req: Request) {
   return json({ id });
 }
 
-async function routeHealth() {
-  const admin = await adminToken();
-  const r = await gfetch(`${DRIVE}/about?fields=user(emailAddress),storageQuota`, { headers: { Authorization: `Bearer ${admin}` } });
-  if (!r.ok) await driveError(r, 'Checking the admin Drive');
-  const b = await r.json();
+function storageOf(b: { storageQuota?: { limit?: string; usage?: string } }) {
   const quota = b.storageQuota || {};
   const limit = Number(quota.limit || 0), used = Number(quota.usage || 0);
-  return json({
-    ok: true,
-    admin: b.user?.emailAddress === ADMIN_EMAIL,
-    storage: limit ? { usedGB: +(used / 1e9).toFixed(2), limitGB: +(limit / 1e9).toFixed(2), freeGB: +((limit - used) / 1e9).toFixed(2) } : null,
-  });
+  return limit ? { usedGB: +(used / 1e9).toFixed(2), limitGB: +(limit / 1e9).toFixed(2), freeGB: +((limit - used) / 1e9).toFixed(2) } : null;
+}
+
+// Public: says only whether pushes can work. No account details or storage numbers.
+async function routeHealth() {
+  const admin = await adminToken();
+  const r = await gfetch(`${DRIVE}/about?fields=user(emailAddress)`, { headers: { Authorization: `Bearer ${admin}` } });
+  if (!r.ok) await driveError(r, 'Checking the admin Drive');
+  const b = await r.json();
+  if (String(b.user?.emailAddress || '').toLowerCase() !== ADMIN_EMAIL) {
+    throw new ApiError('admin_reconnect_required', 'The connected account is not the WeviSync admin — the admin must reconnect.', 503);
+  }
+  return json({ ok: true });
 }
 
 async function routeAdminConnect(req: Request) {
@@ -222,15 +233,16 @@ async function routeAdminConnect(req: Request) {
   const tok = await t.json().catch(() => ({}));
   if (!t.ok) throw new ApiError('bad_request', `Google sign-in failed: ${tok?.error_description || tok?.error || t.status}`);
   if (!tok.refresh_token) throw new ApiError('bad_request', 'Google did not return a long-lived token — run the connect script again.');
-  const ab = await gfetch(`${DRIVE}/about?fields=user(emailAddress)`, { headers: { Authorization: `Bearer ${tok.access_token}` } });
-  const email = String((await ab.json().catch(() => ({})))?.user?.emailAddress || '');
+  const ab = await gfetch(`${DRIVE}/about?fields=user(emailAddress),storageQuota`, { headers: { Authorization: `Bearer ${tok.access_token}` } });
+  const aboutBody = await ab.json().catch(() => ({}));
+  const email = String(aboutBody?.user?.emailAddress || '');
   if (email.toLowerCase() !== ADMIN_EMAIL) {
     throw new ApiError('not_allowed', 'Only the WeviSync admin account can be connected here.', 403);
   }
   const { error } = await db.from('wevisync_admin').upsert({ id: 1, email, refresh_token: tok.refresh_token, updated_at: new Date().toISOString() });
   if (error) throw new ApiError('server_error', 'Could not save the admin connection.', 500);
   adminCache = { token: tok.access_token, exp: Date.now() + (tok.expires_in || 3600) * 1000 };
-  return json({ ok: true, email });
+  return json({ ok: true, email, storage: storageOf(aboutBody) });
 }
 
 Deno.serve(async (req: Request) => {

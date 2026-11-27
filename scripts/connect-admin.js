@@ -43,8 +43,7 @@ const server = http.createServer(async (req, res) => {
         });
         const body = await r.json().catch(() => ({}));
         if (r.ok && body.ok) {
-            const h = await fetch(SERVER + '/health').then(x => x.json()).catch(() => ({}));
-            const st = h.storage ? ` Drive: ${h.storage.usedGB} GB used of ${h.storage.limitGB} GB (${h.storage.freeGB} GB free).` : '';
+            const st = body.storage ? ` Drive: ${body.storage.usedGB} GB used of ${body.storage.limitGB} GB (${body.storage.freeGB} GB free).` : '';
             return done(true, `WeviSync admin connected as ${body.email}.${st}`);
         }
         return done(false, (body.error && body.error.message) || ('HTTP ' + r.status));

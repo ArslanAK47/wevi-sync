@@ -140,7 +140,7 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
     await step('server health', async () => {
         const h = await WeviServer.health();
         check(h.ok, h.message || 'not ok');
-        return h.storage ? `${h.storage.freeGB} GB free on admin Drive` : '';
+        return '';
     });
     await step('server refuses folders outside Projects', async () => {
         try { await WeviServer.createFolder('x', 'root', token); } catch (e) { check(e.code === 'outside_team_folder', 'wrong error ' + e.code); return 'outside_team_folder'; }
